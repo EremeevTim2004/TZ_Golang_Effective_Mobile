@@ -1,0 +1,197 @@
+# Subscriptions Aggregator API
+
+Сервис агрегации данных об онлайн-подписках пользователей. Реализует REST API для управления подписками и подсчёта затрат за выбранный период.
+
+## Стек технологий
+
+- **Язык:** Go 1.22+
+- **HTTP-роутер:** Gin
+- **СУБД:** PostgreSQL 15
+- **Миграции:** встроенные через `golang-migrate`
+- **Логирование:** Logrus (JSON)
+- **Документация:** Swagger (swaggo)
+- **Контейнеризация:** Docker, Docker Compose
+
+## Функциональность
+
+- CRUDL операции с подписками (создание, чтение, обновление, удаление, список с фильтрацией)
+- Подсчёт суммарной стоимости подписок за период с фильтрацией по пользователю и названию сервиса
+- Встроенная Swagger-документация по адресу `/swagger/index.html`
+
+## Структура проекта
+
+```bash
+.
+├── cmd/
+│   └── main.go                  # Точка входа
+├── internal/
+│   ├── config/                  # Конфигурация из .env
+│   ├── handler/                 # HTTP-обработчики
+│   ├── logger/                  # Инициализация логгера
+│   ├── model/                   # Модели данных
+│   └── repository/              # Работа с PostgreSQL
+├── migrations/                  # SQL-миграции
+├── docs/                        # Автогенерируемая документация Swagger
+├── .env.example                 # Пример конфигурационного файла
+├── Dockerfile
+├── docker-compose.yml
+├── Makefile
+└── README.md
+```
+
+## Быстрый старт
+
+### 1. Клонирование репозитория
+
+```bash
+git clone <repo-url>
+cd subscriptions
+```
+
+### 2. Конфигурация
+
+Создайте файл `.env` из примера:
+
+```bash
+cp .env.example .env
+```
+
+При необходимости измените значения переменных. По умолчанию:
+
+- `SERVER_PORT=8080`
+- `DB_HOST=db` (внутри docker-compose), для локального запуска используйте `localhost`
+- `DB_PORT=5432`
+- `DB_USER=postgres`
+- `DB_PASSWORD=postgres`
+- `DB_NAME=subscriptions`
+- `LOG_LEVEL=debug`
+
+### 3. Запуск с помощью Docker Compose
+
+```bash
+docker-compose up --build
+```
+
+Сервис будет доступен по адресу [http://localhost:8080](http://localhost:8080).  
+Swagger UI откроется по [http://localhost:8080/swagger/index.html](http://localhost:8080/swagger/index.html).
+
+Миграции выполняются автоматически при старте приложения.
+
+### 4. Локальная разработка (без Docker для сервиса)
+
+Поднимите только базу данных:
+
+```bash
+make db-up
+```
+
+Запустите приложение напрямую:
+
+```bash
+go run ./cmd/main.go
+```
+
+## API Endpoints
+
+### Подписки
+
+- **POST** `/subscriptions` – создать новую подписку  
+  Пример тела запроса:
+
+  ```json
+  {
+    "service_name": "Yandex Plus",
+    "price": 400,
+    "user_id": "60601fee-2bf1-4721-ae6f-7636e79a0cba",
+    "start_date": "07-2025",
+    "end_date": "09-2025"
+  }
+  ```
+
+  Поле `end_date` опционально.
+
+- **GET** `/subscriptions/{id}` – получить подписку по UUID
+
+- **GET** `/subscriptions` – список подписок  
+  Параметры запроса (query params):
+  - `user_id` (UUID) – фильтр по пользователю
+  - `service_name` (string) – фильтр по названию (поиск подстроки)
+  - `limit` (int, default=20) – количество записей на странице
+  - `offset` (int, default=0) – смещение для пагинации
+
+- **PUT** `/subscriptions/{id}` – обновить подписку  
+  Аналогичное тело запроса, что и при создании.
+
+- **DELETE** `/subscriptions/{id}` – удалить подписку
+
+- **GET** `/subscriptions/cost` – суммарная стоимость за период  
+  Обязательные параметры:
+  - `period_start` – начало периода в формате `MM-YYYY` (например, `07-2025`)
+  - `period_end` – конец периода в формате `MM-YYYY`  
+  Опциональные:
+  - `user_id` (UUID)
+  - `service_name` (string)
+
+  Ответ: `{ "total_cost": 1200, "currency": "RUB" }`
+
+  Подсчёт ведётся как сумма произведений стоимости подписки на количество полных месяцев её действия внутри заданного периода.
+
+### Документация
+
+Swagger UI – [http://localhost:8080/swagger/index.html](http://localhost:8080/swagger/index.html)
+
+Для обновления документации после правок аннотаций выполните:
+
+```bash
+make swag
+```
+
+(требуется установленный `swag` – `go install github.com/swaggo/swag/cmd/swag@latest`)
+
+## Логирование
+
+Логи выводятся в формате JSON в stdout. Уровень логирования задаётся переменной окружения `LOG_LEVEL` (по умолчанию `debug`).
+
+Пример:
+
+```json
+{"level":"info","method":"POST","path":"/subscriptions","status":201,"latency":"2.3ms","time":"..."}
+```
+
+## Переменные окружения
+
+| Переменная    | Описание                    | Значение по умолчанию |
+|---------------|-----------------------------|------------------------|
+| SERVER_PORT   | Порт HTTP-сервера           | 8080                   |
+| DB_HOST       | Хост PostgreSQL             | localhost              |
+| DB_PORT       | Порт PostgreSQL             | 5432                   |
+| DB_USER       | Пользователь БД             | postgres               |
+| DB_PASSWORD   | Пароль БД                   | postgres               |
+| DB_NAME       | Имя базы данных             | subscriptions          |
+| LOG_LEVEL     | Уровень логирования         | info                   |
+
+## Makefile команды
+
+- `make build` – собрать бинарник в `bin/server`
+- `make run` – запустить локально (go run)
+- `make swag` – сгенерировать Swagger-документацию
+- `make test` – запустить тесты
+- `make docker-up` – запустить сервис и БД в Docker
+- `make docker-down` – остановить и удалить контейнеры
+- `make db-up` – поднять только БД
+- `make db-down` – остановить БД
+
+## Разработка
+
+Для изменения кода с последующей сборкой Docker-образа повторно выполните:
+
+```bash
+make swag   # если меняли аннотации Swagger
+docker-compose up --build
+```
+
+## Примечания
+
+- Проверка существования пользователя не производится – управление пользователями вне зоны ответственности сервиса.
+- Стоимость подписки – целое число рублей.
+- Все даты в API передаются в формате `MM-YYYY` (месяц-год). Хранятся в БД как первый день месяца.
